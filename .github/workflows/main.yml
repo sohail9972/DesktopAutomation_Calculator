@@ -1,0 +1,110 @@
+name: Calculator Automation CI/CD
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      run_desktop_tests:
+        description: Run WinAppDriver desktop tests on a self-hosted Windows runner
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: calculator-automation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci-build:
+    name: Build And Validate
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 11
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 11
+          cache: maven
+
+      - name: Show Java and Maven versions
+        shell: powershell
+        run: |
+          java -version
+          mvn -version
+
+      - name: Compile and verify project
+        shell: powershell
+        run: mvn -B -ntp -DskipTests clean verify
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: calculator-build-artifacts
+          path: |
+            target/*.jar
+            target/surefire-reports/**
+            target/cucumber-report.html
+          if-no-files-found: ignore
+          retention-days: 14
+
+  desktop-ui-tests:
+    name: Desktop UI Tests
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_desktop_tests }}
+    runs-on:
+      - self-hosted
+      - windows
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 11
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 11
+          cache: maven
+
+      - name: Verify WinAppDriver installation
+        shell: powershell
+        run: |
+          if (-not (Test-Path "C:\Program Files\Windows Application Driver\WinAppDriver.exe")) {
+            Write-Error "WinAppDriver is not installed on this runner."
+          }
+
+      - name: Start WinAppDriver
+        shell: powershell
+        run: |
+          Start-Process -FilePath "C:\Program Files\Windows Application Driver\WinAppDriver.exe"
+          Start-Sleep -Seconds 5
+
+      - name: Run desktop automation tests
+        shell: powershell
+        run: mvn -B -ntp test
+
+      - name: Upload desktop test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: calculator-desktop-test-reports
+          path: |
+            target/surefire-reports/**
+            target/cucumber-report.html
+          if-no-files-found: ignore
+          retention-days: 14
